@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>REAL DRIVE: WORLD RACING — Prototype V1</title>
+<style>
+:root{--cyan:#55e7ff;--gold:#ffd34d;--panel:rgba(5,12,25,.78)}
+*{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#08111f;font-family:Arial,Helvetica,sans-serif;color:white}
+canvas{display:block;width:100vw;height:100vh;touch-action:none}
+#brand{position:fixed;left:16px;top:12px;font-weight:900;letter-spacing:1.5px;font-style:italic;text-shadow:0 3px 12px #000;font-size:clamp(15px,2vw,23px)}
+#brand span{color:#ff424d}
+#hud{position:fixed;right:14px;top:12px;display:flex;gap:9px;align-items:flex-start}
+.panel{background:var(--panel);border:1px solid rgba(120,220,255,.4);border-radius:12px;padding:9px 12px;box-shadow:0 8px 25px #0005;backdrop-filter:blur(6px)}
+#speed{font-size:clamp(25px,4vw,42px);font-weight:900;line-height:1}#speed small{font-size:11px;color:#b8d5e5}
+#stats{font-size:11px;color:#c7d9e8;margin-top:5px}
+#help{position:fixed;left:16px;bottom:16px;max-width:300px;font-size:12px;line-height:1.5;color:#d9e9f4}
+#help b{color:var(--gold)}
+#message{position:fixed;left:50%;top:18%;transform:translateX(-50%);background:#061323d9;border:1px solid #55e7ff88;padding:12px 18px;border-radius:12px;text-align:center;font-weight:bold;display:none}
+#controls{position:fixed;inset:auto 0 18px 0;display:none;justify-content:space-between;padding:0 18px;pointer-events:none}
+.pad{display:flex;gap:10px;pointer-events:auto}
+.ctrl{width:66px;height:66px;border-radius:18px;border:1px solid #bdefff88;background:#07182acc;color:white;font-size:25px;font-weight:bold;touch-action:none;box-shadow:0 5px 18px #0007}
+.ctrl:active,.ctrl.active{background:#147fa0}
+#start{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#07111feF,#07111f99);padding:20px}
+#startCard{width:min(560px,94vw);padding:28px;border-radius:22px;background:linear-gradient(145deg,#10243c,#07111f);border:1px solid #55e7ff88;box-shadow:0 20px 70px #0009;text-align:center}
+#startCard h1{font-size:clamp(28px,6vw,48px);margin:0 0 5px;font-style:italic}
+#startCard h1 span{color:#ff424d}
+#startCard p{color:#c4d8e8;line-height:1.5}
+#startCard button{background:linear-gradient(90deg,#ff424d,#ff9b38);border:0;border-radius:12px;color:white;font-size:18px;font-weight:900;padding:14px 30px;cursor:pointer}
+#startCard .sub{font-size:12px;color:#9db5c9}
+@media(pointer:coarse),(max-width:800px){#controls{display:flex}#help{bottom:98px;max-width:220px;font-size:10px}#hud{top:10px;right:10px}}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="brand">REAL DRIVE: <span>WORLD RACING</span></div>
+<div id="hud"><div class="panel"><div id="speed">000 <small>KM/H</small></div><div id="stats">GEAR 1 · DIST 0.0 KM</div></div></div>
+<div id="help"><b>CONTROLS</b><br>W / ↑ Accelerate · S / ↓ Brake<br>A / ← Steer left · D / → Steer right<br>Space: Handbrake · C: Camera style</div>
+<div id="message"></div>
+<div id="controls">
+  <div class="pad"><button class="ctrl" data-key="ArrowLeft">◀</button><button class="ctrl" data-key="ArrowRight">▶</button></div>
+  <div class="pad"><button class="ctrl" data-key="ArrowDown">▼</button><button class="ctrl" data-key="ArrowUp">▲</button>
+</div></div>
+<div id="start"><div id="startCard">
+  <h1>REAL DRIVE: <span>WORLD RACING</span></h1>
+  <p>Browser Racing Prototype · Version 1</p>
+  <p>Take the wheel, follow the highway and avoid traffic. This first build includes responsive driving, traffic, roadside scenery, a speed HUD and keyboard/touch controls.</p>
+  <button id="play">START DRIVING</button>
+  <p class="sub">Best on landscape mode · No installation required</p>
+</div></div>
+<script>
+(() => {
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+const speedEl=document.getElementById('speed'),statsEl=document.getElementById('stats');
+let W=innerWidth,H=innerHeight,dpr=1;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;ctx.setTransform(dpr,0,0,dpr,0,0)}
+addEventListener('resize',resize);resize();
+const keys={};let running=false, speed=0, playerX=0, distance=0, roadCurve=0, curveTarget=0, tick=0, cameraMode=0, gear=1, shake=0;
+let traffic=[];
+const rand=(a,b)=>a+Math.random()*(b-a);
+function spawnTraffic(){traffic.push({z:rand(.2,1.2),lane:rand(-.72,.72),color:['#f3bd36','#2f9eea','#e94a50','#e8edf4','#48b68b'][Math.floor(Math.random()*5)],speed:rand(.25,.62)})}
+for(let i=0;i<8;i++)spawnTraffic();
+function poly(points,color){ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(points[0][0],points[0][1]);for(let p of points.slice(1))ctx.lineTo(p[0],p[1]);ctx.closePath();ctx.fill()}
+function tree(x,y,s){ctx.fillStyle='#3c2619';ctx.fillRect(x-s*.09,y-s*.15,s*.18,s*.45);ctx.fillStyle='#155d3c';ctx.beginPath();ctx.arc(x,y-s*.3,s*.34,0,Math.PI*2);ctx.fill();ctx.fillStyle='#237a4a';ctx.beginPath();ctx.arc(x-s*.15,y-s*.4,s*.22,0,Math.PI*2);ctx.fill()}
+function drawCar(x,y,w,h,color,player=false){
+  ctx.save();ctx.translate(x,y);
+  // shadow
+  ctx.fillStyle='#0007';ctx.beginPath();ctx.ellipse(0,h*.43,w*.65,h*.15,0,0,Math.PI*2);ctx.fill();
+  // wheels
+  ctx.fillStyle='#10151b';ctx.fillRect(-w*.53,-h*.1,w*.17,h*.38);ctx.fillRect(w*.36,-h*.1,w*.17,h*.38);
+  // body
+  poly([[-w*.48,h*.28],[-w*.42,-h*.15],[-w*.25,-h*.42],[w*.25,-h*.42],[w*.42,-h*.15],[w*.48,h*.28],[w*.36,h*.42],[-w*.36,h*.42]],color);
+  poly([[-w*.29,-h*.13],[-w*.18,-h*.34],[w*.18,-h*.34],[w*.29,-h*.13]],'#162c40');
+  ctx.fillStyle='#9ceaff';ctx.fillRect(-w*.27,-h*.13,w*.54,h*.035);
+  ctx.fillStyle=player?'#ffecb2':'#fff4d2';ctx.fillRect(-w*.37,h*.2,w*.16,h*.055);ctx.fillRect(w*.21,h*.2,w*.16,h*.055);
+  ctx.fillStyle='#ff293d';ctx.fillRect(-w*.39,h*.31,w*.12,h*.07);ctx.fillRect(w*.27,h*.31,w*.12,h*.07);
+  if(player){ctx.strokeStyle='#fff8';ctx.lineWidth=1.5;ctx.strokeRect(-w*.48,-h*.42,w*.96,h*.84)}
+  ctx.restore();
+}
+function render(){
+ const horizon=H*.37, bottom=H, roadBottom=W*.92, roadTop=W*.12;
+ // sky
+ let sky=ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#387db4');sky.addColorStop(1,'#f3b77c');ctx.fillStyle=sky;ctx.fillRect(0,0,W,horizon);
+ // sun
+ ctx.fillStyle='#ffe7a0';ctx.beginPath();ctx.arc(W*.78,H*.15,Math.min(W,H)*.055,0,Math.PI*2);ctx.fill();
+ // distant skyline and hills
+ ctx.fillStyle='#607f88';for(let i=0;i<15;i++){let x=i*W/13;let bh=rand(15,65);ctx.fillRect(x,horizon-bh, W/25,bh)}
+ poly([[0,horizon+12],[W*.15,horizon-25],[W*.3,horizon+8],[W*.48,horizon-32],[W*.66,horizon+10],[W*.82,horizon-20],[W,horizon+8],[W,H],[0,H]],'#477c54');
+ ctx.fillStyle='#356c4a';ctx.fillRect(0,horizon+25,W,H-horizon);
+ // road perspective
+ const center=W*.5+Math.sin(tick*.002)*W*.035;
+ poly([[center-roadTop/2,horizon],[center+roadTop/2,horizon],[center+roadBottom/2,bottom],[center-roadBottom/2,bottom]],'#343b43');
+ // shoulders
+ poly([[center-roadTop/2-8,horizon],[center-roadTop/2,horizon],[center-roadBottom/2,bottom],[center-roadBottom/2-35,bottom]],'#c7b69a');
+ poly([[center+roadTop/2,horizon],[center+roadTop/2+8,horizon],[center+roadBottom/2+35,bottom],[center+roadBottom/2,bottom]],'#c7b69a');
+ // road edges and dashed lane markings
+ ctx.strokeStyle='#f5f0d5';ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(center-roadTop/2+3,horizon);ctx.lineTo(center-roadBottom/2+3,bottom);ctx.moveTo(center+roadTop/2-3,horizon);ctx.lineTo(center+roadBottom/2-3,bottom);ctx.stroke();
+ for(let i=0;i<14;i++){let z=((i/14+tick*.0007)%1), y=horizon+z*z*(H-horizon), half=roadTop/2+z*z*(roadBottom-roadTop)/2;ctx.fillStyle='#e9e5d5';ctx.fillRect(center-half/3-2,y,4,Math.max(2,z*18));ctx.fillRect(center+half/3-2,y,4,Math.max(2,z*18))}
+ // roadside trees with perspective
+ for(let side of [-1,1])for(let i=0;i<13;i++){let z=((i/13+tick*.00023)%1),y=horizon+z*z*(H-horizon),half=roadTop/2+z*z*(roadBottom-roadTop)/2;let x=center+side*(half+20+z*W*.14);tree(x,y,8+z*42)}
+ // traffic sorted far to near
+ traffic.sort((a,b)=>a.z-b.z);
+ for(const t of traffic){let z=t.z;if(z<0||z>1.2)continue;let y=horizon+z*z*(H-horizon),half=roadTop/2+z*z*(roadBottom-roadTop)/2;let x=center+t.lane*half*.82-playerX*half*.5;let cw=10+z*42,ch=16+z*68;drawCar(x,y,cw,ch,t.color,false)}
+ // player
+ const px=W*.5+playerX*W*.27, py=H*.82, pw=Math.min(W*.105,78),ph=pw*1.42;
+ drawCar(px,py,pw,ph,'#e8323e',true);
+ // subtle vignette
+ let vg=ctx.createRadialGradient(W/2,H/2,H*.2,W/2,H/2,H*.85);vg.addColorStop(0,'#0000');vg.addColorStop(1,'#06101a66');ctx.fillStyle=vg;ctx.fillRect(0,0,W,H);
+}
+let last=0;
+function update(dt){
+ if(!running)return;
+ tick+=dt*60;
+ const accel=keys.ArrowUp||keys.w||keys.W, brake=keys.ArrowDown||keys.s||keys.S;
+ const left=keys.ArrowLeft||keys.a||keys.A,right=keys.ArrowRight||keys.d||keys.D,hand=keys[' '];
+ if(accel)speed+=.42*dt*60;else speed-=.10*dt*60;
+ if(brake)speed-=.7*dt*60;
+ if(hand)speed-=.3*dt*60;
+ speed=Math.max(0,Math.min(220,speed));
+ const steer=(right?1:0)-(left?1:0);
+ playerX+=steer*(.0018+speed/220*.007)*dt*60;
+ playerX*=Math.pow(.985,dt*60);
+ playerX=Math.max(-1.15,Math.min(1.15,playerX));
+ distance+=speed*dt/3600;
+ // traffic advances relative to player speed
+ for(let t of traffic){t.z+=(speed/220*.55-t.speed*.35)*dt;if(t.z>1.15){t.z=-.1;t.lane=rand(-.75,.75);t.color=['#f3bd36','#2f9eea','#e94a50','#e8edf4','#48b68b'][Math.floor(Math.random()*5)]}}
+ if(traffic.length<9)spawnTraffic();
+ // gear display
+ gear=speed<35?1:speed<70?2:speed<110?3:speed<155?4:speed<195?5:6;
+ speedEl.innerHTML=String(Math.round(speed)).padStart(3,'0')+' <small>KM/H</small>';
+ statsEl.textContent=`GEAR ${gear} · DIST ${distance.toFixed(1)} KM`;
+}
+function loop(now){let dt=Math.min((now-last)/1000||0,0.04);last=now;update(dt);render();requestAnimationFrame(loop)}
+requestAnimationFrame(loop);
+addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventDefault();if(e.key.toLowerCase()==='c')cameraMode=(cameraMode+1)%2});
+addEventListener('keyup',e=>keys[e.key]=false);
+document.querySelectorAll('.ctrl').forEach(btn=>{
+ const k=btn.dataset.key;
+ const down=e=>{e.preventDefault();keys[k]=true;btn.classList.add('active')};
+ const up=e=>{e.preventDefault();keys[k]=false;btn.classList.remove('active')};
+ btn.addEventListener('pointerdown',down);btn.addEventListener('pointerup',up);btn.addEventListener('pointercancel',up);btn.addEventListener('pointerleave',up);
+});
+document.getElementById('play').addEventListener('click',()=>{running=true;document.getElementById('start').style.display='none'});
+})();
+</script>
+</body>
+</html>
